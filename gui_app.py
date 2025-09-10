@@ -17,6 +17,7 @@ from certificate import create_self_signed_cert
 import time
 import threading
 import re
+import win32crypt
 
 def check_password_strength(password):
     """Returns a tuple (is_strong, message) for password strength."""
@@ -193,12 +194,23 @@ class CodeSignerApp(tb.Window):
                 password = password_str.encode() if password_str else None
 
                 try:
-                    self.private_key = load_private_key(key_path, password)
+                    # --- DPAPI DECRYPTION ---
+                    with open(key_path, "rb") as key_file:
+                        encrypted_pem = key_file.read()
+                    decrypted_pem = win32crypt.CryptUnprotectData(encrypted_pem, None, None, None, 0)[1]
+                    # Now load the key from decrypted PEM
+                    from cryptography.hazmat.primitives import serialization
+                    private_key = serialization.load_pem_private_key(
+                        decrypted_pem,
+                        password=password,
+                        backend=default_backend()
+                    )
+                    self.private_key = private_key
                     break  # Success
                 except Exception as e:
                     attempts += 1
                     if attempts < max_attempts:
-                        messagebox.showerror("Incorrect Password", f"Incorrect password. {max_attempts - attempts} attempt(s) left.")
+                        messagebox.showerror("Incorrect Password", f"Incorrect password or failed to decrypt. {max_attempts - attempts} attempt(s) left.")
                     else:
                         self.key_lock_until = time.time() + 5 * 60  # 5 minutes lock
                         if not self.lock_timer_label:
@@ -321,6 +333,9 @@ class CodeSignerApp(tb.Window):
                 encryption_algorithm=encryption_algorithm
             )
 
+            # Encrypt the PEM using Windows DPAPI before saving
+            encrypted_pem = win32crypt.CryptProtectData(pem, None, None, None, None, 0)
+
             save_path = filedialog.asksaveasfilename(
                 defaultextension=".pem",
                 initialdir=os.path.expanduser("~/Desktop"),
@@ -329,8 +344,8 @@ class CodeSignerApp(tb.Window):
             )
             if save_path:
                 with open(save_path, "wb") as f:
-                    f.write(pem)
-                self.log(f"Private key saved to {save_path}.")
+                    f.write(encrypted_pem)
+                self.log(f"Private key (DPAPI encrypted) saved to {save_path}.")
                 details = {
                     "algorithm": algo,
                     "country": country,
