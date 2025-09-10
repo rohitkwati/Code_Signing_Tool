@@ -1,6 +1,7 @@
 cryptography
 ttkbootstrap
-py32win
+pypi32win
+
 
 
 
